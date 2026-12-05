@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales Analytics Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>tailwind.config={theme:{extend:{fontFamily:{sans:['"IBM Plex Sans"','system-ui','sans-serif']}}}}</script>
+<style type="text/tailwindcss">
+  .card{@apply bg-white rounded-lg border border-slate-200 p-4}
+  .ttl{@apply text-sm font-semibold text-slate-900}
+  .sub{@apply text-xs text-slate-500 mb-3}
+  .sel{@apply rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600}
+  .btn{@apply rounded-md px-3 py-1.5 text-sm font-medium border border-slate-300 bg-white hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600}
+  .seg{@apply px-3 py-1.5 text-sm font-medium bg-white text-slate-600 focus:outline-none focus:ring-2 focus:ring-teal-600 focus:z-10}
+  .seg.on{@apply bg-teal-700 text-white}
+</style>
+<style>
+  body{font-variant-numeric:tabular-nums}
+  @media print{.no-print{display:none!important}body{background:#fff}.card{break-inside:avoid}}
+</style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans antialiased">
+
+<header class="bg-slate-900 text-white">
+  <div class="max-w-7xl mx-auto px-4 py-5 flex flex-wrap items-end justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-semibold">Sales Analytics Dashboard</h1>
+      <p id="meta" class="text-sm text-slate-300 mt-1"></p>
+    </div>
+    <div class="flex flex-wrap gap-2 no-print">
+      <label for="file" class="btn cursor-pointer text-slate-900">Upload data</label>
+      <button id="clearAll" class="btn text-slate-900">Clear all</button>
+      <button id="copyRep" class="btn text-slate-900">Copy report</button>
+      <button id="printBtn" class="btn text-slate-900">Export PDF</button>
+    </div>
+  </div>
+</header>
+
+<main class="max-w-7xl mx-auto px-4 py-5 space-y-4">
+  <div id="banner" class="hidden rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm px-4 py-3">
+    You are viewing <b>synthetic demo data</b>. Upload your own file below to see your real figures.
+  </div>
+
+  <section class="card no-print">
+    <label id="drop" for="file" class="block cursor-pointer rounded-md border-2 border-dashed border-slate-300 hover:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600 px-4 py-5 text-center text-sm text-slate-600">
+      <span class="font-medium text-slate-900">Drop a file here or click to choose one</span><br>
+      CSV, XLSX, Parquet, Markdown table or data.json. It needs date, employee, customer and revenue columns. Columns are detected automatically.
+      <input id="file" type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.md,.markdown,.json" class="sr-only">
+    </label>
+    <p id="loadMsg" class="hidden mt-3 text-sm rounded-md px-3 py-2" role="status"></p>
+    <button id="adjust" class="btn hidden mt-3">Adjust column mapping</button>
+    <div id="mapperA" class="hidden mt-3"></div>
+  </section>
+
+  <div id="empty" class="hidden card text-center text-sm text-slate-600 py-12">Nothing is loaded. Upload a CSV, XLSX, Parquet, Markdown or JSON file above to build the dashboard.</div>
+
+  <div id="app" class="space-y-4">
+  <section class="card no-print">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div><div class="ttl">Compare with a second dataset</div><div class="sub mb-0">Upload another file in any supported format to see the two side by side.</div></div>
+      <div class="flex gap-2"><button id="adjustB" class="btn hidden">Adjust column mapping</button><button id="removeB" class="btn hidden">Remove comparison</button></div>
+    </div>
+    <label id="dropB" for="fileB" class="block mt-3 cursor-pointer rounded-md border-2 border-dashed border-slate-300 hover:border-amber-600 focus-within:ring-2 focus-within:ring-amber-600 px-4 py-4 text-center text-sm text-slate-600">
+      <span class="font-medium text-slate-900">Drop the second file here or click to choose one</span>
+      <input id="fileB" type="file" accept=".csv,.tsv,.xlsx,.xls,.parquet,.md,.markdown,.json" class="sr-only">
+    </label>
+    <p id="loadMsgB" class="hidden mt-3 text-sm rounded-md px-3 py-2" role="status"></p>
+    <div id="mapperB" class="hidden mt-3"></div>
+  </section>
+
+  <section class="card flex flex-wrap items-end gap-4 no-print">
+    <div><label class="sub block mb-1" for="fYear">Year</label><select id="fYear" class="sel"></select></div>
+    <div><label class="sub block mb-1" for="fStatus">Order status</label>
+      <select id="fStatus" class="sel"><option value="all">Open + Closed</option><option value="closed">Closed only</option><option value="open">Open only</option></select></div>
+    <div><label class="sub block mb-1" for="fEmp">Sales employee</label><select id="fEmp" class="sel"></select></div>
+    <div><span class="sub block mb-1">Currency</span>
+      <div class="inline-flex rounded-md border border-slate-300 overflow-hidden"><button id="curMYR" class="seg on">MYR</button><button id="curUSD" class="seg">USD</button></div></div>
+    <button id="reset" class="btn ml-auto">Reset filters</button>
+  </section>
+
+  <section id="kpis" class="grid grid-cols-2 lg:grid-cols-5 gap-4"></section>
+
+  <section class="grid lg:grid-cols-3 gap-4">
+    <div class="card lg:col-span-2"><div class="ttl">Monthly revenue by year</div><div class="sub">Year filter does not apply here, so years can be compared</div><div class="relative h-64"><canvas id="cMonthly"></canvas></div></div>
+    <div class="card"><div class="ttl">Seasonality index</div><div class="sub" id="seasonSub"></div><div class="relative h-64"><canvas id="cSeason"></canvas></div></div>
+  </section>
+
+  <section class="grid lg:grid-cols-2 gap-4">
+    <div class="card"><div class="ttl">Top 10 sales employees</div><div class="sub">Click a bar to filter the whole dashboard to that person</div><div class="relative h-72"><canvas id="cEmp"></canvas></div></div>
+    <div class="card"><div class="ttl">Top 10 customers</div><div class="sub" id="custSub"></div><div class="relative h-72"><canvas id="cCust"></canvas></div></div>
+  </section>
+
+  <section class="grid lg:grid-cols-3 gap-4">
+    <div class="card lg:col-span-2"><div class="ttl">Forecast, next 6 months</div><div class="sub" id="fcSub"></div><div class="relative h-64"><canvas id="cFc"></canvas></div></div>
+    <div class="card"><div class="ttl">Customer concentration</div><div class="sub" id="parSub"></div><div class="relative h-64"><canvas id="cPareto"></canvas></div></div>
+  </section>
+
+  <section class="card">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div><div class="ttl">Top part numbers</div><div class="sub mb-0">Revenue in MYR. Units count PC only. Responds to year and status filters.</div></div>
+      <div class="inline-flex rounded-md border border-slate-300 overflow-hidden no-print"><button id="pRev" class="seg on">By revenue</button><button id="pUnits" class="seg">By units</button></div>
+    </div>
+    <div class="overflow-x-auto mt-3"><table class="w-full text-sm">
+      <thead><tr class="text-left text-slate-500 border-b border-slate-200"><th class="py-2 pr-3 font-medium">Part number</th><th class="pr-3 font-medium">Description</th><th class="pr-3 text-right font-medium">Revenue (MYR)</th><th class="pr-3 text-right font-medium">Units</th><th class="text-right font-medium">Order lines</th></tr></thead>
+      <tbody id="partsBody"></tbody></table></div>
+  </section>
+
+  <section class="card">
+    <div class="ttl">Analytical report</div><div class="sub">Written automatically from the current filters</div>
+    <ul id="report" class="space-y-2 text-sm leading-relaxed list-disc pl-5 max-w-4xl"></ul>
+  </section>
+
+  <section id="cmp" class="hidden space-y-4">
+    <div class="card">
+      <div class="ttl">Dataset comparison</div>
+      <div class="sub" id="cmpSub"></div>
+      <div class="overflow-x-auto"><table class="w-full text-sm">
+        <thead><tr class="text-left text-slate-500 border-b border-slate-200"><th class="py-2 pr-3 font-medium">Metric</th><th class="pr-3 font-medium text-right" id="thA"></th><th class="pr-3 font-medium text-right" id="thB"></th><th class="font-medium text-right">B vs A</th></tr></thead>
+        <tbody id="cmpBody"></tbody></table></div>
+    </div>
+    <div class="grid lg:grid-cols-3 gap-4">
+      <div class="card lg:col-span-2"><div class="ttl">Monthly revenue, A vs B</div><div class="sub">Every month in either dataset</div><div class="relative h-64"><canvas id="cCmpMonthly"></canvas></div></div>
+      <div class="card"><div class="ttl">Seasonality index, A vs B</div><div class="sub">100 = average month</div><div class="relative h-64"><canvas id="cCmpSeason"></canvas></div></div>
+    </div>
+    <div class="grid lg:grid-cols-2 gap-4">
+      <div class="card"><div class="ttl">Top 10 employees, A vs B</div><div class="sub">Ranked by combined revenue</div><div class="relative h-80"><canvas id="cCmpEmp"></canvas></div></div>
+      <div class="card"><div class="ttl">Biggest customer changes</div><div class="sub">Revenue in B minus revenue in A</div>
+        <table class="w-full text-sm"><tbody id="movers"></tbody></table></div>
+    </div>
+    <div class="card"><div class="ttl">Comparison summary</div><div class="sub">Written automatically</div><ul id="cmpSummary" class="space-y-2 text-sm leading-relaxed list-disc pl-5 max-w-4xl"></ul></div>
+  </section>
+  </div>
+</main>
+
+<footer class="max-w-7xl mx-auto px-4 pb-8 text-xs text-slate-500">Booked sales (Open + Closed). Duplicate lines removed. Currencies converted at monthly market average rates. The forecast is a trend-and-seasonality estimate from limited history, not a guarantee.</footer>
+
+<script>
+/* ---------- helpers ---------- */
+const $=id=>document.getElementById(id);
+const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmt=v=>{const a=Math.abs(v);return a>=1e9?(v/1e9).toFixed(2)+'B':a>=1e6?(v/1e6).toFixed(2)+'M':a>=1e3?(v/1e3).toFixed(1)+'K':Math.round(v).toLocaleString()};
+const pct=v=>(v>=0?'+':'')+v.toFixed(1)+'%';
+let D,pi=-1,S={year:'all',status:'all',emp:'all',cur:'myr',psort:'rev'},charts={};
+const val=f=>S.cur==='myr'?f[4]:f[5];
+const money=v=>(S.cur==='myr'?'RM ':'USD ')+fmt(v);
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const F=(y,e)=>D.facts.filter(f=>(!y||S.year==='all'||D.yr[f[0]]==S.year)&&(!e||S.emp==='all'||f[1]==S.emp)&&(S.status==='all'||f[3]===(S.status==='open'?1:0)));
+const grp=(rows,k)=>{const m=new Map();rows.forEach(f=>m.set(f[k],(m.get(f[k])||0)+val(f)));return[...m].sort((a,b)=>b[1]-a[1])};
+function mk(id,cfg){if(charts[id])charts[id].destroy();cfg.options=Object.assign({maintainAspectRatio:false,animation:false},cfg.options);charts[id]=new Chart($(id),cfg)}
+Chart.defaults.font.family='"IBM Plex Sans",system-ui,sans-serif';Chart.defaults.color='#475569';
+const C={ink:'#0f172a',teal:'#0f766e',tealL:'#99d5cf',amber:'#b45309',red:'#b91c1c',grid:'#e2e8f0'};
+const YC=['#94a3b8','#38bdf8','#0f766e','#b45309'];
+
+/* ---------- demo data (synthetic) ---------- */
+function demo(){let sd=7;const r=()=>(sd=sd*16807%2147483647)/2147483647;
+  const months=[];for(let y=2024;y<=2026;y++)for(let m=1;m<=(y==2026?11:12);m++)months.push(y+'-'+String(m).padStart(2,'0'));
+  const season=[.9,.78,.95,1.05,1,.95,1.05,1.02,1,1.12,1.08,1.1];
+  const employees=Array.from({length:10},(_,i)=>'Employee '+String.fromCharCode(65+i));
+  const customers=Array.from({length:60},(_,i)=>'Customer '+String(i+1).padStart(2,'0'));
+  const w=customers.map(()=>Math.exp(r()*3.2)*9000);
+  const facts=[];months.forEach((mm,mi)=>{const t=1+mi*.03;customers.forEach((c,ci)=>{if(r()<.25)return;
+    const rev=Math.round(w[ci]*t*season[+mm.slice(5)-1]*(.5+r()));const o=mi>=months.length-3&&r()<.7?1:0;
+    facts.push([mi,ci%10,ci,o,rev,Math.round(rev/4.3),Math.ceil(rev/900)])})});
+  const partNames=Array.from({length:30},(_,i)=>['PART-'+String(i+1).padStart(3,'0'),['FITTING','VALVE','CYLINDER','SWITCH','PAD'][i%5]]);
+  const pw=partNames.map(()=>Math.exp(r()*3)*3000);const parts=[];
+  months.forEach((mm,mi)=>partNames.forEach((p,pi2)=>{if(r()<.4)return;const rev=Math.round(pw[pi2]*(.5+r()));parts.push([mi,pi2,mi>=months.length-3&&r()<.7?1:0,Math.round(rev/(2+pi2%7)),rev,Math.ceil(rev/700)])}));
+  return{meta:{demo:true,partial:'2026-11',generated:'synthetic'},months,employees,customers,facts,partNames,parts}}
+
+/* ---------- analytics ---------- */
+function monthTotals(){const t=D.months.map(()=>0);F(false,true).forEach(f=>t[f[0]]+=val(f));return t}
+function seasonal(tot,X=D,p=pi){const by={};X.months.forEach((m,i)=>{if(i===p)return;(by[X.yr[i]]=by[X.yr[i]]||[]).push([X.mo[i],tot[i]])});
+  let ys=Object.keys(by);const full=ys.filter(y=>by[y].length===12);if(full.length)ys=full;
+  const acc=Array.from({length:12},()=>[]);
+  ys.forEach(y=>{const mean=sum(by[y].map(p=>p[1]))/by[y].length;if(mean)by[y].forEach(([mo,v])=>acc[mo-1].push(v/mean*100))});
+  return{idx:acc.map(a=>a.length?sum(a)/a.length:100),basis:ys.length+' year'+(ys.length>1?'s':'')+(full.length?' (full years)':' (partial years)')}}
+function forecast(tot,si,h=6){
+  const w=[];D.months.forEach((m,i)=>{if(i!==pi)w.push([i,tot[i]/((si[D.mo[i]-1]||100)/100)])});const p=w.slice(-24),n=p.length;
+  const mx=sum(p.map(q=>q[0]))/n,my=sum(p.map(q=>q[1]))/n;let sxy=0,sxx=0;p.forEach(q=>{sxy+=(q[0]-mx)*(q[1]-my);sxx+=(q[0]-mx)**2});
+  const b=sxx?sxy/sxx:0,a=my-b*mx,sdv=Math.sqrt(sum(p.map(q=>(q[1]-a-b*q[0])**2))/Math.max(1,n-2));
+  const start=pi>=0?pi:D.months.length;let[y,m]=(D.months[start-1]).split('-').map(Number);const out={labels:[],mid:[],lo:[],hi:[],b};
+  for(let k=0;k<h;k++){m++;if(m>12){m=1;y++}const i=start+k,s=(si[m-1]||100)/100,mid=Math.max(0,(a+b*i)*s),band=1.28*sdv*s*(1+.1*k);
+    out.labels.push(y+'-'+String(m).padStart(2,'0'));out.mid.push(mid);out.lo.push(Math.max(0,mid-band));out.hi.push(mid+band)}
+  out.start=start;return out}
+
+/* ---------- render ---------- */
+function render(){
+  const rowsY=F(true,true),rowsAllEmp=F(true,false),tot=monthTotals(),revenue=sum(rowsY.map(val));
+  const lastYear=S.year==='all'?Math.max(...D.yr):+S.year;
+  const mset=new Set(D.months.map((m,i)=>D.yr[i]===lastYear&&i!==pi?D.mo[i]:0).filter(Boolean));
+  const base=F(false,true);const cur=sum(base.filter(f=>D.yr[f[0]]===lastYear&&mset.has(D.mo[f[0]])).map(val));
+  const prev=sum(base.filter(f=>D.yr[f[0]]===lastYear-1&&mset.has(D.mo[f[0]])).map(val));
+  const yoy=prev?(cur/prev-1)*100:null;
+  const emps=grp(rowsAllEmp,1),custs=grp(rowsY,2).filter(x=>x[1]>0);
+  const lines=sum(rowsY.map(f=>f[6]));
+  const k=[['Revenue',money(revenue),S.year==='all'?'All years':S.year],
+    ['Growth vs prior year',yoy===null?'n/a':pct(yoy),yoy===null?'No prior year':lastYear+' vs '+(lastYear-1)+', same complete months'],
+    ['Order lines',lines.toLocaleString(),'Avg '+money(lines?revenue/lines:0)+' per line'],
+    ['Active customers',custs.length.toLocaleString(),'With revenue in view'],
+    ['Top employee',emps[0]?D.employees[emps[0][0]]:'n/a',emps[0]?money(emps[0][1])+' ('+(emps[0][1]/sum(emps.map(e=>e[1]))*100).toFixed(1)+'%)':'']];
+  $('kpis').innerHTML=k.map(([a,b,c])=>`<div class="card"><div class="text-xs text-slate-500">${a}</div><div class="text-2xl font-semibold text-slate-900 mt-1 truncate" title="${b}">${b}</div><div class="text-xs text-slate-500 mt-1">${c}</div></div>`).join('');
+
+  const years=[...new Set(D.yr)];
+  mk('cMonthly',{type:'line',data:{labels:MN,datasets:years.map((y,j)=>({label:y,borderColor:YC[j%4],backgroundColor:YC[j%4],tension:.25,pointRadius:2,
+    data:MN.map((_,mo)=>{const i=D.months.findIndex((m,ix)=>D.yr[ix]===y&&D.mo[ix]===mo+1);return i<0?null:tot[i]})}))},
+    options:{plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+money(c.parsed.y)}}},scales:{y:{ticks:{callback:fmt},grid:{color:C.grid}},x:{grid:{display:false}}}}});
+
+  const se=seasonal(tot),mx=Math.max(...se.idx),mn=Math.min(...se.idx);$('seasonSub').textContent='100 = average month. Basis: '+se.basis;
+  mk('cSeason',{type:'bar',data:{labels:MN,datasets:[{data:se.idx,backgroundColor:se.idx.map(v=>v===mx?C.teal:v===mn?C.amber:C.tealL)}]},
+    options:{plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>'Index '+c.parsed.y.toFixed(0)}}},scales:{y:{min:60,grid:{color:C.grid}},x:{grid:{display:false}}}}});
+
+  const e10=emps.slice(0,10);
+  mk('cEmp',{type:'bar',data:{labels:e10.map(e=>D.employees[e[0]]),datasets:[{data:e10.map(e=>e[1]),backgroundColor:e10.map(e=>S.emp!=='all'&&+S.emp===e[0]?C.amber:C.teal)}]},
+    options:{indexAxis:'y',onClick:(ev,el)=>{if(el.length){S.emp=String(e10[el[0].index][0]);$('fEmp').value=S.emp;render()}},
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>money(c.parsed.x)}}},scales:{x:{ticks:{callback:fmt},grid:{color:C.grid}},y:{grid:{display:false}}}}});
+
+  const c10=custs.slice(0,10),ctot=sum(custs.map(c=>c[1]));$('custSub').textContent='Top 10 = '+(sum(c10.map(c=>c[1]))/ctot*100).toFixed(1)+'% of revenue in view';
+  mk('cCust',{type:'bar',data:{labels:c10.map(c=>D.customers[c[0]].slice(0,28)),datasets:[{data:c10.map(c=>c[1]),backgroundColor:C.ink}]},
+    options:{indexAxis:'y',plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>money(c.parsed.x)+' ('+(c.parsed.x/ctot*100).toFixed(1)+'%)'}}},scales:{x:{ticks:{callback:fmt},grid:{color:C.grid}},y:{grid:{display:false}}}}});
+
+  let cum=0;const cp=custs.map(c=>(cum+=c[1])/ctot*100);const n80=cp.findIndex(v=>v>=80)+1,n50=cp.findIndex(v=>v>=50)+1;
+  $('parSub').textContent=n80?n50+' customers make 50% and '+n80+' make 80% of '+custs.length.toLocaleString()+' customers':'No data';
+  const step=Math.max(1,Math.floor(cp.length/150));const pts=cp.map((v,i)=>({x:i+1,y:v})).filter((p,i)=>i%step===0||i===cp.length-1);
+  mk('cPareto',{type:'line',data:{datasets:[{data:pts,borderColor:C.teal,backgroundColor:C.tealL,fill:true,pointRadius:0}]},
+    options:{parsing:false,plugins:{legend:{display:false},tooltip:{callbacks:{title:c=>'Top '+c[0].parsed.x+' customers',label:c=>c.parsed.y.toFixed(1)+'% of revenue'}}},
+      scales:{x:{type:'linear',title:{display:true,text:'Customer rank'},grid:{display:false}},y:{max:100,ticks:{callback:v=>v+'%'},grid:{color:C.grid}}}}});
+
+  const fc=forecast(tot,se.idx),hist=D.months.slice(0,fc.start),labels=hist.concat(fc.labels),pad=a=>hist.map(()=>null).concat(a);
+  const act=hist.map((m,i)=>tot[i]);const mid=hist.map((m,i)=>i===hist.length-1?tot[i]:null).concat(fc.mid);
+  $('fcSub').textContent='Linear trend on seasonally adjusted months, with an 80% range. '+(pi>=0?D.months[pi]+' is a partial month and is replaced by its forecast.':'');
+  mk('cFc',{type:'line',data:{labels,datasets:[
+    {label:'Actual',data:act.concat(fc.mid.map(()=>null)),borderColor:C.ink,backgroundColor:C.ink,pointRadius:0,tension:.2},
+    {label:'Forecast',data:mid,borderColor:C.teal,borderDash:[6,4],backgroundColor:C.teal,pointRadius:2},
+    {label:'Low',data:pad(fc.lo),borderColor:'transparent',pointRadius:0},
+    {label:'High',data:pad(fc.hi),borderColor:'transparent',backgroundColor:'rgba(15,118,110,.15)',fill:'-1',pointRadius:0}]},
+    options:{plugins:{legend:{labels:{filter:l=>l.text!=='Low'&&l.text!=='High'}},tooltip:{callbacks:{label:c=>c.dataset.label+': '+money(c.parsed.y)}}},scales:{y:{ticks:{callback:fmt},grid:{color:C.grid}},x:{ticks:{maxTicksLimit:12},grid:{display:false}}}}});
+
+  const pm=new Map();D.parts.filter(p=>(S.year==='all'||D.yr[p[0]]==S.year)&&(S.status==='all'||p[2]===(S.status==='open'?1:0))).forEach(p=>{
+    const a=pm.get(p[1])||[0,0,0];a[0]+=p[4];a[1]+=p[3];a[2]+=p[5];pm.set(p[1],a)});
+  const pr=[...pm].sort((a,b)=>S.psort==='rev'?b[1][0]-a[1][0]:b[1][1]-a[1][1]).slice(0,10);
+  $('partsBody').innerHTML=!pr.length?'<tr><td colspan="5" class="py-4 text-slate-500">No part data in this file. Upload data with a part number column to fill this table.</td></tr>':pr.map(([i,a])=>`<tr class="border-b border-slate-100"><td class="py-2 pr-3 font-medium">${D.partNames[i][0]}</td><td class="pr-3 text-slate-600">${D.partNames[i][1]}</td><td class="pr-3 text-right">${fmt(a[0])}</td><td class="pr-3 text-right">${fmt(a[1])}</td><td class="text-right">${a[2].toLocaleString()}</td></tr>`).join('');
+
+  const f3=sum(fc.mid.slice(0,3)),last3=sum(tot.filter((v,i)=>i!==pi).slice(-3));
+  const mName=i=>MN[se.idx.indexOf(i)];
+  const L=[];
+  L.push(`Revenue in view is <b>${money(revenue)}</b> from ${lines.toLocaleString()} order lines and ${custs.length.toLocaleString()} active customers.`);
+  if(yoy!==null)L.push(`Compared with ${lastYear-1}, the same complete months are <b>${pct(yoy)}</b> in ${lastYear}.`);
+  if(emps[0])L.push(`<b>${D.employees[emps[0][0]]}</b> contributes the most (${(emps[0][1]/sum(emps.map(e=>e[1]))*100).toFixed(1)}%). The top 3 employees together make ${(sum(emps.slice(0,3).map(e=>e[1]))/sum(emps.map(e=>e[1]))*100).toFixed(1)}%.`);
+  if(custs[0])L.push(`<b>${D.customers[custs[0][0]]}</b> is the largest customer at ${(custs[0][1]/ctot*100).toFixed(1)}% of revenue. ${n80} customers make 80% of the total, so the business is ${n80/custs.length<.1?'highly':'moderately'} concentrated.`);
+  L.push(`The strongest month is <b>${mName(mx)}</b> (index ${mx.toFixed(0)}) and the weakest is <b>${mName(mn)}</b> (index ${mn.toFixed(0)}), based on ${se.basis}.`);
+  L.push(`The model expects about <b>${money(f3)}</b> over the next 3 months, ${last3?pct((f3/last3-1)*100)+' versus the last 3 complete months':'with no comparison available'}. Treat this as an estimate: it uses a short history and cannot see one-off large orders.`);
+  $('report').innerHTML=L.map(x=>`<li>${x}</li>`).join('');
+  $('meta').textContent=`${D.months[0]} to ${D.months[D.months.length-1]}${pi>=0?' (last month partial)':''}  |  Data: ${D.meta.generated||'n/a'}`;
+}
+
+/* ---------- setup and events ---------- */
+function prepD(X){X.yr=X.months.map(m=>+m.slice(0,4));X.mo=X.months.map(m=>+m.slice(5));X.pi=X.meta&&X.meta.partial?X.months.indexOf(X.meta.partial):-1}
+function showApp(on){$('app').classList.toggle('hidden',!on);$('empty').classList.toggle('hidden',on)}
+function setup(){
+  prepD(D);pi=D.pi;D.meta=D.meta||{};D.label=D.label||(D.meta.demo?'Demo data':D.meta.generated||'Dataset A');showApp(true);
+  $('fYear').innerHTML='<option value="all">All years</option>'+[...new Set(D.yr)].map(y=>`<option>${y}</option>`).join('');
+  $('fEmp').innerHTML='<option value="all">All employees</option>'+D.employees.map((e,i)=>[e,i]).sort((a,b)=>a[0].localeCompare(b[0])).map(([e,i])=>`<option value="${i}">${e}</option>`).join('');
+  $('banner').classList.toggle('hidden',!D.meta.demo);S.year='all';S.emp='all';$('fYear').value='all';$('fEmp').value='all';render()}
+const setSeg=(a,b,on)=>{$(on).classList.add('on');[a,b].filter(x=>x!==on).forEach(x=>$(x).classList.remove('on'))};
+$('fYear').onchange=e=>{S.year=e.target.value;render()};
+$('fStatus').onchange=e=>{S.status=e.target.value;render()};
+$('fEmp').onchange=e=>{S.emp=e.target.value;render()};
+$('curMYR').onclick=()=>{S.cur='myr';setSeg('curMYR','curUSD','curMYR');render()};
+$('curUSD').onclick=()=>{S.cur='usd';setSeg('curMYR','curUSD','curUSD');render()};
+$('pRev').onclick=()=>{S.psort='rev';setSeg('pRev','pUnits','pRev');render()};
+$('pUnits').onclick=()=>{S.psort='units';setSeg('pRev','pUnits','pUnits');render()};
+$('reset').onclick=()=>{S.year='all';S.status='all';S.emp='all';$('fYear').value='all';$('fStatus').value='all';$('fEmp').value='all';render()};
+$('printBtn').onclick=()=>window.print();
+$('copyRep').onclick=async e=>{const t=[...document.querySelectorAll('#report li')].map(l=>'- '+l.textContent).join('\n');
+  try{await navigator.clipboard.writeText(t);e.target.textContent='Copied'}catch(x){e.target.textContent='Copy failed'}setTimeout(()=>e.target.textContent='Copy report',1500)};
+
+/* ---------- file upload: CSV, XLSX, Parquet, Markdown, JSON ---------- */
+let RATE=4.3,slot='A',busy=false,FILES={},LS={A:{h:[],m:{}},B:{h:[],m:{}}},DB=null;
+const SEP='\u0001',esc=s=>String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+const FIELDS=[['date','Date',1],['employee','Sales employee',1],['customer','Customer',1],['myr','Revenue (MYR)',1],['usd','Revenue (USD)',0],['status','Status or is_open',0],['part','Part number',0],['desc','Description',0],['qty','Quantity',0],['uom','Unit of measure',0],['ltype','Line type',0]];
+const ALIAS={date:['docdate','date','orderdate','invoicedate','postingdate','month','period'],
+  employee:['employee','salesemployee','salesperson','salesrep','salesman','rep'],
+  customer:['customername','vendorcustomername','customer','client','customercode'],
+  myr:['amountmyr','revenuemyr','linetotalmyr','myr','amount','linetotal','revenue','sales','total','value'],
+  usd:['amountusd','revenueusd','usd'],status:['isopen','docstatus','status','orderstatus'],
+  part:['partnumber','partno','part','sku','itemcode','item'],desc:['itemdesc','itemdescription','description','desc'],
+  qty:['qty','quantity'],uom:['uom','unit'],ltype:['linetype']};
+const norm=h=>String(h).toLowerCase().replace(/[^a-z0-9]/g,'');
+const detect=hs=>{const n=hs.map(norm),m={};for(const k in ALIAS)for(const a of ALIAS[k]){const i=n.indexOf(a);if(i>=0){m[k]=hs[i];break}}return m};
+const num=v=>typeof v==='number'?v:typeof v==='bigint'?Number(v):v==null?0:(parseFloat(String(v).replace(/,/g,''))||0);
+const isOpen=v=>{if(typeof v==='boolean')return v?1:0;const s=String(v??'').trim().toLowerCase();return['true','1','open','y','yes'].includes(s)?1:0};
+function ymd(v){if(v==null||v==='')return null;if(typeof v==='bigint')v=Number(v);
+  if(typeof v==='number'){if(v>1e11)v=new Date(v);else if(v>20000&&v<80000)v=new Date(Math.round((v-25569)*864e5));else return null}
+  if(v instanceof Date){if(isNaN(v))return null;const u=new Date(v.getTime()+432e5);return[u.getUTCFullYear(),u.getUTCMonth()+1,u.getUTCDate()]}
+  const s=String(v).trim();let a;
+  if(a=s.match(/^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?/))return[+a[1],+a[2],+(a[3]||0)];
+  if(a=s.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{4})/))return[+a[3],+a[2],+a[1]];
+  const t=Date.parse(s);if(isNaN(t))return null;const d=new Date(t);return[d.getFullYear(),d.getMonth()+1,d.getDate()]}
+function msg(t,kind){const e=$(slot==='B'?'loadMsgB':'loadMsg');e.textContent=t;e.className='mt-3 text-sm rounded-md px-3 py-2 '+(kind==='error'?'bg-red-50 text-red-800 border border-red-200':kind==='ok'?'bg-teal-50 text-teal-900 border border-teal-200':'bg-slate-100 text-slate-700')}
+
+function makeAgg(map){
+  const A={map,f:new Map(),p:new Map(),emps:new Map(),cust:new Map(),pdesc:new Map(),months:new Set(),n:0,skipped:0,maxKey:0,hasDay:false};
+  const id=(m,k)=>{let i=m.get(k);if(i===undefined){i=m.size;m.set(k,i)}return i};
+  A.add=r=>{const d=ymd(r[map.date]);if(!d){A.skipped++;return}
+    const mo=d[0]+'-'+String(d[1]).padStart(2,'0'),myr=num(r[map.myr]),usd=map.usd?num(r[map.usd]):myr/RATE,op=map.status?isOpen(r[map.status]):0;
+    const ei=id(A.emps,String(r[map.employee]??'').trim()||'(unassigned)'),ci=id(A.cust,String(r[map.customer]??'').trim()||'(unknown)');
+    A.months.add(mo);A.n++;if(d[2]>0)A.hasDay=true;A.maxKey=Math.max(A.maxKey,d[0]*1e4+d[1]*100+d[2]);
+    const k=mo+SEP+ei+SEP+ci+SEP+op,v=A.f.get(k)||[0,0,0];v[0]+=myr;v[1]+=usd;v[2]++;A.f.set(k,v);
+    const pn=map.part?String(r[map.part]??'').trim():'';
+    if(pn&&String(r[map.ltype]??'sale').toLowerCase()!=='replacement'){
+      const u=(!map.uom||String(r[map.uom]??'').trim().toUpperCase()==='PC')?num(r[map.qty]):0;
+      const pk=mo+SEP+pn+SEP+op,q=A.p.get(pk)||[0,0,0];q[0]+=myr;q[1]+=u;q[2]++;A.p.set(pk,q);
+      if(map.desc&&!A.pdesc.has(pn))A.pdesc.set(pn,String(r[map.desc]??''))}};
+  A.finish=()=>{const months=[...A.months].sort(),mi=Object.fromEntries(months.map((m,i)=>[m,i]));
+    const facts=[...A.f].map(([k,v])=>{const s=k.split(SEP);return[mi[s[0]],+s[1],+s[2],+s[3],Math.round(v[0]),Math.round(v[1]),v[2]]});
+    const tot=new Map(),un=new Map();A.p.forEach((v,k)=>{const pn=k.split(SEP)[1];tot.set(pn,(tot.get(pn)||0)+v[0]);un.set(pn,(un.get(pn)||0)+v[1])});
+    const top=m=>[...m].sort((a,b)=>b[1]-a[1]).slice(0,m===tot?300:200).map(x=>x[0]);
+    const keep=[...new Set([...top(tot),...top(un)])],pi2=Object.fromEntries(keep.map((p,i)=>[p,i]));
+    const parts=[];A.p.forEach((v,k)=>{const s=k.split(SEP);if(s[1] in pi2)parts.push([mi[s[0]],pi2[s[1]],+s[2],Math.round(v[1]),Math.round(v[0]),v[2]])});
+    let partial=null;if(A.hasDay){const y=Math.floor(A.maxKey/1e4),m=Math.floor(A.maxKey/100)%100,d=A.maxKey%100;if(d<new Date(y,m,0).getDate()-2)partial=y+'-'+String(m).padStart(2,'0')}
+    return{meta:{partial,generated:(FILES[slot]||{}).name||'upload'},months,employees:[...A.emps.keys()],customers:[...A.cust.keys()],facts,partNames:keep.map(p=>[p,A.pdesc.get(p)||'']),parts}};
+  return A}
+
+function prepare(headers,map){const m=map||detect(headers);LS[slot]={h:headers,m};
+  const miss=FIELDS.filter(f=>f[2]&&!(m[f[0]]&&headers.includes(m[f[0]])));
+  if(miss.length){showMapper(headers,m);msg('Could not find: '+miss.map(f=>f[1]).join(', ')+'. Choose the matching columns below.','error');return null}
+  return m}
+function showMapper(headers,m){const s=slot,box=$('mapper'+s);LS[s].h=headers;
+  const opt=x=>'<option value="">(none)</option>'+headers.map(h=>`<option ${h===x?'selected':''}>${esc(h)}</option>`).join('');
+  box.innerHTML='<div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">'+FIELDS.map(([k,l,r])=>`<div><label class="sub block mb-1">${l}${r?' (required)':''}</label><select data-k="${k}" class="sel w-full">${opt(m[k])}</select></div>`).join('')
+    +`<div><label class="sub block mb-1">MYR per 1 USD, if no USD column</label><input id="rate${s}" type="number" step="0.01" value="${RATE}" class="sel w-full"></div></div><button id="applyMap${s}" class="btn mt-3">Apply mapping</button>`;
+  box.classList.remove('hidden');
+  $('applyMap'+s).onclick=()=>{slot=s;const mm={};box.querySelectorAll('select').forEach(x=>{if(x.value)mm[x.dataset.k]=x.value});RATE=+$('rate'+s).value||4.3;
+    const bad=FIELDS.filter(f=>f[2]&&!mm[f[0]]);if(bad.length)return msg('Choose a column for: '+bad.map(f=>f[1]).join(', ')+'.','error');ingest(FILES[s],mm,s)}}
+function install(X,name){X.label=name;
+  if(slot==='B'){DB=X;prepD(DB);$('removeB').classList.remove('hidden');renderCompare()}else{D=X;setup()}}
+function done(A,file){const X=A.finish();
+  if(!X.facts.length){msg('No usable rows found. Check the date column and its format.','error');return}
+  $('mapper'+slot).classList.add('hidden');$(slot==='B'?'adjustB':'adjust').classList.remove('hidden');const m=A.map;
+  const n=['Loaded '+A.n.toLocaleString()+' rows from '+file.name+'.'];
+  if(A.skipped)n.push(A.skipped.toLocaleString()+' rows skipped because the date could not be read.');
+  if(!/myr/i.test(m.myr))n.push('Revenue uses the column "'+m.myr+'". Make sure it is in MYR.');
+  if(!m.usd)n.push('No USD column, so the USD view uses 1 USD = '+RATE+' MYR.');
+  if(!m.status)n.push('No status column, so every row counts as Closed.');
+  if(!m.part)n.push('No part number column, so the parts table is empty.');
+  if(X.meta.partial)n.push(X.meta.partial+' looks like a partial month and is left out of seasonality.');
+  install(X,file.name);msg(n.join(' '),'ok')}
+async function fromRows(rows,file,map){if(!rows.length)return msg('The file has no data rows.','error');
+  const m=prepare(Object.keys(rows[0]),map);if(!m)return;const A=makeAgg(m);rows.forEach(A.add);done(A,file)}
+function readCsv(file,map){return new Promise((res,rej)=>{let A=null,n=0;
+  Papa.parse(file,{header:true,skipEmptyLines:true,chunkSize:1<<24,
+    chunk:(r,p)=>{if(!A){const m=prepare(r.meta.fields,map);if(!m){p.abort();return}A=makeAgg(m)}
+      r.data.forEach(A.add);n+=r.data.length;msg('Reading '+n.toLocaleString()+' rows...')},
+    complete:()=>{if(A)done(A,file);res()},error:rej})})}
+async function readXlsx(file,map){const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});let A=null;
+  for(const name of wb.SheetNames){const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{raw:true,defval:null});if(!rows.length)continue;
+    if(!A){const m=prepare(Object.keys(rows[0]),map);if(!m)return;A=makeAgg(m)}
+    else if(!Object.values(A.map).every(h=>h in rows[0]))continue;
+    rows.forEach(A.add)}
+  if(A)done(A,file);else msg('No sheet with data was found.','error')}
+async function readParquet(file,map){msg('Loading the Parquet reader...');
+  const{parquetReadObjects}=await import('https://cdn.jsdelivr.net/npm/hyparquet/+esm');
+  msg('Reading Parquet...');await fromRows(await parquetReadObjects({file:await file.arrayBuffer()}),file,map)}
+function parseMd(t){const out=[];let h=null;const cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim());
+  for(const l of t.split(/\r?\n/)){if(!l.includes('|')){h=null;continue}if(/^[\s|:-]+$/.test(l))continue;
+    const c=cells(l);if(!h){h=c;continue}const o={};h.forEach((k,j)=>o[k]=c[j]??null);out.push(o)}return out}
+async function ingest(file,map,sl){
+  if(busy){msg('Wait for the current file to finish loading.','error');return}
+  slot=sl||slot;busy=true;FILES[slot]=file;msg('Reading '+file.name+'...');
+  const ext=file.name.split('.').pop().toLowerCase();
+  try{
+    if(ext==='json'){const j=JSON.parse(await file.text());
+      if(j.facts){j.meta=j.meta||{};j.meta.generated=file.name;$('mapper'+slot).classList.add('hidden');$(slot==='B'?'adjustB':'adjust').classList.add('hidden');install(j,file.name);msg('Loaded dashboard data from '+file.name+'.','ok')}
+      else await fromRows(Array.isArray(j)?j:(j.rows||[]),file,map)}
+    else if(['csv','tsv','txt'].includes(ext))await readCsv(file,map);
+    else if(['xlsx','xls'].includes(ext))await readXlsx(file,map);
+    else if(ext==='parquet')await readParquet(file,map);
+    else if(['md','markdown'].includes(ext))await fromRows(parseMd(await file.text()),file,map);
+    else msg('Unsupported file type .'+ext+'. Use CSV, XLSX, Parquet, Markdown or JSON.','error')
+  }catch(e){msg('Could not read the file: '+(e.message||e)+(ext==='parquet'?' If this keeps failing, export the file as CSV instead.':''),'error')}
+  finally{busy=false}}
+
+/* ---------- clear everything ---------- */
+function clearAll(){
+  D=null;DB=null;FILES={};pi=-1;Object.values(charts).forEach(c=>c.destroy());charts={};
+  S={year:'all',status:'all',emp:'all',cur:'myr',psort:'rev'};
+  $('fStatus').value='all';setSeg('curMYR','curUSD','curMYR');setSeg('pRev','pUnits','pRev');
+  showApp(false);$('banner').classList.add('hidden');$('cmp').classList.add('hidden');$('meta').textContent='No data loaded';
+  ['loadMsg','loadMsgB','mapperA','mapperB','adjust','adjustB','removeB'].forEach(i=>$(i).classList.add('hidden'))}
+function removeB(){DB=null;delete FILES.B;['cCmpMonthly','cCmpSeason','cCmpEmp'].forEach(i=>{if(charts[i]){charts[i].destroy();delete charts[i]}});
+  ['loadMsgB','mapperB','adjustB','removeB'].forEach(i=>$(i).classList.add('hidden'));$('cmp').classList.add('hidden')}
+
+/* ---------- compare two datasets ---------- */
+const sh=s=>s.length>26?s.slice(0,25)+'...':s;
+function stats(X){const rows=X.facts.filter(f=>S.status==='all'||f[3]===(S.status==='open'?1:0)),v=f=>S.cur==='myr'?f[4]:f[5];
+  const mon=X.months.map(()=>0),em=new Map(),cu=new Map();let lines=0,rev=0;
+  rows.forEach(f=>{const x=v(f);mon[f[0]]+=x;em.set(f[1],(em.get(f[1])||0)+x);cu.set(f[2],(cu.get(f[2])||0)+x);lines+=f[6];rev+=x});
+  const emp=new Map([...em].map(([i,x])=>[X.employees[i],x])),cus=new Map([...cu].filter(([i,x])=>x>0).map(([i,x])=>[X.customers[i],x]));
+  const srt=m=>[...m].sort((a,b)=>b[1]-a[1]);
+  return{rev,lines,mon,emp,cus,se:srt(emp),sc:srt(cus),months:X.months,pi:X.pi}}
+function renderCompare(){
+  const box=$('cmp');if(!D||!DB){box.classList.add('hidden');return}box.classList.remove('hidden');
+  const a=stats(D),b=stats(DB),LA=sh(D.label||'Dataset A'),LB=sh(DB.label||'Dataset B');
+  const nm=s=>s.months.length-(s.pi>=0?1:0),avg=s=>nm(s)?(s.rev-(s.pi>=0?s.mon[s.pi]:0))/nm(s):0;
+  const top10=s=>{const t=sum(s.sc.map(x=>x[1]));return t?sum(s.sc.slice(0,10).map(x=>x[1]))/t*100:0};
+  const act=s=>s.se.filter(x=>x[1]>0).length,ds=s=>s.months[0]+' to '+s.months[s.months.length-1];
+  const seA=seasonal(a.mon,D,D.pi),seB=seasonal(b.mon,DB,DB.pi),best=se=>MN[se.idx.indexOf(Math.max(...se.idx))];
+  const chg=(x,y)=>x?pct((y/x-1)*100):'n/a',who=s=>s.sc[0]?sh(s.sc[0][0])+' ('+(s.sc[0][1]/s.rev*100).toFixed(1)+'%)':'n/a',whoE=s=>s.se[0]?sh(s.se[0][0])+' ('+(s.se[0][1]/s.rev*100).toFixed(1)+'%)':'n/a';
+  const pa=top10(a),pb=top10(b),L=(s)=>s.lines?s.rev/s.lines:0;
+  const rows=[['Period',ds(a),ds(b),''],['Revenue',money(a.rev),money(b.rev),chg(a.rev,b.rev)],
+    ['Average per complete month',money(avg(a)),money(avg(b)),chg(avg(a),avg(b))],
+    ['Order lines',a.lines.toLocaleString(),b.lines.toLocaleString(),chg(a.lines,b.lines)],
+    ['Average per line',money(L(a)),money(L(b)),chg(L(a),L(b))],
+    ['Active customers',a.sc.length.toLocaleString(),b.sc.length.toLocaleString(),chg(a.sc.length,b.sc.length)],
+    ['Active employees',act(a),act(b),chg(act(a),act(b))],
+    ['Top 10 customers share',pa.toFixed(1)+'%',pb.toFixed(1)+'%',(pb-pa>=0?'+':'')+(pb-pa).toFixed(1)+' pts'],
+    ['Top customer',who(a),who(b),''],['Top employee',whoE(a),whoE(b),''],['Strongest month',best(seA),best(seB),'']];
+  $('thA').textContent='A: '+LA;$('thB').textContent='B: '+LB;
+  $('cmpBody').innerHTML=rows.map(r=>`<tr class="border-b border-slate-100"><td class="py-2 pr-3 font-medium">${r[0]}</td><td class="pr-3 text-right">${esc(r[1])}</td><td class="pr-3 text-right">${esc(r[2])}</td><td class="text-right ${r[3].startsWith('+')?'text-teal-700':r[3].startsWith('-')?'text-red-700':''}">${r[3]}</td></tr>`).join('');
+  const both=a.months.filter(m=>b.months.includes(m)).length;
+  $('cmpSub').textContent=(both?both+' months overlap. ':'The two datasets cover different periods, so compare averages per month rather than totals. ')+'Uses the status and currency filters. Year and employee filters do not apply here.';
+  const labels=[...new Set([...a.months,...b.months])].sort(),at=(s,m)=>{const i=s.months.indexOf(m);return i<0?null:s.mon[i]};
+  const CA=C.teal,CB=C.amber;
+  mk('cCmpMonthly',{type:'line',data:{labels,datasets:[{label:'A: '+LA,data:labels.map(m=>at(a,m)),borderColor:CA,backgroundColor:CA,pointRadius:1.5,tension:.2},{label:'B: '+LB,data:labels.map(m=>at(b,m)),borderColor:CB,backgroundColor:CB,pointRadius:1.5,tension:.2,borderDash:[6,3]}]},
+    options:{plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+money(c.parsed.y)}}},scales:{y:{ticks:{callback:fmt},grid:{color:C.grid}},x:{ticks:{maxTicksLimit:12},grid:{display:false}}}}});
+  mk('cCmpSeason',{type:'bar',data:{labels:MN,datasets:[{label:'A',data:seA.idx,backgroundColor:CA},{label:'B',data:seB.idx,backgroundColor:CB}]},
+    options:{scales:{y:{min:60,grid:{color:C.grid}},x:{grid:{display:false}}}}});
+  const comb=new Map();[a.emp,b.emp].forEach(m=>m.forEach((x,k)=>comb.set(k,(comb.get(k)||0)+x)));
+  const en=[...comb].sort((x,y)=>y[1]-x[1]).slice(0,10).map(x=>x[0]);
+  mk('cCmpEmp',{type:'bar',data:{labels:en,datasets:[{label:'A: '+LA,data:en.map(n=>a.emp.get(n)||0),backgroundColor:CA},{label:'B: '+LB,data:en.map(n=>b.emp.get(n)||0),backgroundColor:CB}]},
+    options:{indexAxis:'y',plugins:{tooltip:{callbacks:{label:c=>c.dataset.label+': '+money(c.parsed.x)}}},scales:{x:{ticks:{callback:fmt},grid:{color:C.grid}},y:{grid:{display:false}}}}});
+  const names=new Set([...a.cus.keys(),...b.cus.keys()]),dl=[...names].map(n=>[n,a.cus.get(n)||0,b.cus.get(n)||0]).map(x=>[...x,x[2]-x[1]]).sort((x,y)=>y[3]-x[3]);
+  const gains=dl.filter(x=>x[3]>0).slice(0,5),drops=dl.filter(x=>x[3]<0).slice(-5).reverse();
+  const mrow=x=>`<tr class="border-b border-slate-100"><td class="py-1.5 pr-2">${esc(sh(x[0]))}</td><td class="pr-2 text-right">${fmt(x[1])}</td><td class="pr-2 text-right">${fmt(x[2])}</td><td class="text-right ${x[3]>0?'text-teal-700':'text-red-700'}">${x[3]>0?'+':'-'}${fmt(Math.abs(x[3]))}</td></tr>`;
+  const hd=t=>`<tr><td colspan="4" class="pt-2 pb-1 text-xs font-semibold text-slate-900">${t}</td></tr><tr class="text-xs text-slate-500"><td>Customer</td><td class="text-right pr-2">A</td><td class="text-right pr-2">B</td><td class="text-right">Change</td></tr>`;
+  $('movers').innerHTML=hd('Biggest gains')+(gains.map(mrow).join('')||'<tr><td colspan="4" class="text-slate-500 py-2">None</td></tr>')+hd('Biggest declines')+(drops.map(mrow).join('')||'<tr><td colspan="4" class="text-slate-500 py-2">None</td></tr>');
+  const inBoth=[...a.cus.keys()].filter(k=>b.cus.has(k)).length,S2=[];
+  S2.push(`Average monthly revenue is <b>${money(avg(a))}</b> in A and <b>${money(avg(b))}</b> in B (${chg(avg(a),avg(b))}).`);
+  S2.push(`${inBoth.toLocaleString()} customers buy in both datasets, ${(a.cus.size-inBoth).toLocaleString()} only in A and ${(b.cus.size-inBoth).toLocaleString()} only in B.`);
+  if(gains[0])S2.push(`The biggest gain is <b>${esc(gains[0][0])}</b> (+${money(gains[0][3])}).`);
+  if(drops[0])S2.push(`The biggest decline is <b>${esc(drops[0][0])}</b> (-${money(Math.abs(drops[0][3]))}).`);
+  S2.push(`The top 10 customers make ${pa.toFixed(1)}% of revenue in A and ${pb.toFixed(1)}% in B, so concentration ${pb>pa+.5?'rises':pb<pa-.5?'falls':'is about the same'}.`);
+  $('cmpSummary').innerHTML=S2.map(x=>`<li>${x}</li>`).join('')}
+{const r0=render;render=()=>{r0();renderCompare()}}
+
+/* ---------- upload and button handlers ---------- */
+$('file').onchange=e=>{const f=e.target.files[0];if(f)ingest(f,undefined,'A');e.target.value=''};
+$('fileB').onchange=e=>{const f=e.target.files[0];if(f)ingest(f,undefined,'B');e.target.value=''};
+$('adjust').onclick=()=>{slot='A';showMapper(LS.A.h,LS.A.m)};
+$('adjustB').onclick=()=>{slot='B';showMapper(LS.B.h,LS.B.m)};
+$('clearAll').onclick=clearAll;$('removeB').onclick=removeB;
+[['drop','A'],['dropB','B']].forEach(([id,s])=>['dragover','drop'].forEach(t=>$(id).addEventListener(t,e=>{e.preventDefault();if(t==='drop'&&e.dataTransfer.files[0])ingest(e.dataTransfer.files[0],undefined,s)})));
+(async()=>{try{const r=await fetch('data.json');if(!r.ok)throw 0;D=await r.json()}catch(e){D=demo()}setup()})();
+</script>
+</body>
+</html>
